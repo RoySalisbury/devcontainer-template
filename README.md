@@ -6,9 +6,9 @@ Standard dev container setup for RoySalisbury .NET repos. Works identically in *
 
 | File | Purpose |
 |------|---------|
-| `.devcontainer/Dockerfile` | `base:ubuntu` image + `NUGET_XMLDOC_MODE` for IntelliSense |
-| `.devcontainer/devcontainer.json` | Features, extensions, settings, ports, mounts |
-| `.devcontainer/post-create.sh` | Loads shared base script, then repo-specific setup |
+| `.devcontainer/Dockerfile` | `base:ubuntu-24.04` image + `NUGET_XMLDOC_MODE` for IntelliSense |
+| `.devcontainer/devcontainer.json` | Features, extensions, settings, ports, mounts, .NET 10 + 9 SDKs, platform CLIs |
+| `.devcontainer/post-create.sh` | Loads shared base script, installs standard utilities + devcontainer CLI, then repo-specific setup |
 | `.devcontainer/post-attach.sh` | Fetches `.env` from gist on each attach (with `.zshrc` fallback) |
 | `.devcontainer/export-env.sh` | Export Codespace secrets to `.env` + update gist |
 | `.devcontainer/test-base.sh` | Smoke test for the shared base script |
@@ -92,9 +92,10 @@ Codespace                          Local Devcontainer
 
 | Before | After |
 |--------|-------|
-| `dotnet:1-10.0` base image | `base:ubuntu` + `dotnet:2` feature |
+| `dotnet:1-10.0` base image | `base:ubuntu-24.04` + `dotnet:2` feature (`10.0` primary, `9.0` additional) |
 | Yarn APT source workaround in Dockerfile | Not needed |
 | RC/preview SDK cleanup in Dockerfile | Not needed |
+| Manually installed GitHub/Azure/devcontainer CLIs | Maintained features for `gh`, `az`, Git LFS, PowerShell, Node LTS + `@devcontainers/cli` |
 | 150+ line duplicated post-create.sh | ~60 lines + shared gist |
 | Hardcoded Docker context IPs | Env vars (`MAC_HOST`, etc.) |
 | Manual `.env` copy for local dev | Auto-fetch from private gist |
@@ -106,6 +107,23 @@ Codespace                          Local Devcontainer
 # Verify the shared base script loads and all functions work:
 bash .devcontainer/test-base.sh
 ```
+
+Expected baseline after a rebuild:
+
+- OS: Ubuntu 24.04 (`noble`)
+- .NET SDKs: latest `10.0` and latest `9.0` channels
+- Platform CLIs: `gh`, `az`, `git-lfs`, `pwsh`, `docker`, `node`, `npm`, `devcontainer`
+- Standard utilities: `jq`, `rg`, `shellcheck`, `tree`, `zip`, `unzip`, `curl`, `wget`
+
+If Codespaces enters recovery mode, check `/workspaces/.codespaces/.persistedshare/creation.log` first. The template pins `base:ubuntu-24.04` because the floating `base:ubuntu` tag can move to an interim Ubuntu release before Azure CLI and Docker package feeds support it.
+
+## Recommended Template Improvements
+
+1. Add a CI workflow that runs a devcontainer build and `bash .devcontainer/test-base.sh` on changes to `.devcontainer/**`.
+2. Add Dependabot or Renovate coverage for devcontainer features, GitHub Actions, and npm global tools such as `@devcontainers/cli`.
+3. Consider enabling Azure Bicep by default if most repos use Azure infrastructure templates.
+4. Keep the base image pinned to an Ubuntu LTS tag and review it deliberately when external package feeds support the next LTS.
+5. Split optional repo-type features into commented blocks, for example web UI, Azure infra, data/AI, and Tailscale-enabled repos.
 
 ## Token Resolution
 
@@ -164,23 +182,25 @@ Even though the host variables are unlikely to contain spaces, `"${MAC_HOST:-}"`
 
 ### 6. `.dotnet/tools` PATH persisted in `.zshrc`
 
-The `dotnet tool install` PATH (`$HOME/.dotnet/tools`) is not on the default PATH in the base:ubuntu image. It's exported in the script AND appended to `.zshrc` so it persists in future terminal sessions.
+The `dotnet tool install` PATH (`$HOME/.dotnet/tools`) is not on the default PATH in the `base:ubuntu-24.04` image. It's exported in the script AND appended to `.zshrc` so it persists in future terminal sessions.
 
 ## Migration Notes
 
 Lessons learned from migrating HgvMate, HVO.SDK, and HVO.Workspace:
 
-1. **Stale `project.assets.json`** — When switching from `dotnet:1-10.0` to `base:ubuntu`, leftover `obj/` directories can cause `dotnet restore` to fail with "file already exists". Fix: `find . -name project.assets.json -delete` before restore.
+1. **Stale `project.assets.json`** — When switching from `dotnet:1-10.0` to `base:ubuntu-24.04`, leftover `obj/` directories can cause `dotnet restore` to fail with "file already exists". Fix: `find . -name project.assets.json -delete` before restore.
 
-2. **Yarn APT source** — The `dotnet:1-10.0` image shipped with a broken Yarn APT source list. The `base:ubuntu` image doesn't have this, so the `rm -f yarn.list` workaround can be removed.
+2. **Yarn APT source** — The `dotnet:1-10.0` image shipped with a broken Yarn APT source list. The `base:ubuntu-24.04` image doesn't have this, so the `rm -f yarn.list` workaround can be removed.
 
-3. **Multi-SDK repos** — Use the `dotnet:2` feature with `additionalVersions: "9.0,8.0"` rather than installing SDKs in the Dockerfile.
+3. **Multi-SDK repos** — Use the `dotnet:2` feature with `version: "10.0"` and `additionalVersions: "9.0"` rather than installing SDKs in the Dockerfile.
 
-4. **Codespaces repository permissions** — For monorepo setups (HVO.Workspace), the `codespaces.repositories` block in devcontainer.json grants the Codespace token cross-repo access. This has nothing to do with the shared gist and should be preserved as-is.
+4. **Standard CLIs** — The template installs GitHub CLI, Azure CLI, Git LFS, PowerShell, Docker-in-Docker, Node LTS, and `@devcontainers/cli`. Prefer maintained devcontainer features when available; use post-create only for small Unix utilities and tools like the devcontainer CLI that are distributed through an existing platform toolchain.
 
-5. **GH_PAT vs GITHUB_TOKEN** — In Codespaces, the built-in `GITHUB_TOKEN` cannot merge PRs that modify `.github/workflows/`. HVO.Workspace uses a separate `GH_PAT` secret with `workflow` scope for this.
+5. **Codespaces repository permissions** — For monorepo setups (HVO.Workspace), the `codespaces.repositories` block in devcontainer.json grants the Codespace token cross-repo access. This has nothing to do with the shared gist and should be preserved as-is.
 
-6. **Review comment patterns** — Every migration PR gets the same Copilot review comments: (a) vendor the gist, (b) quote variables, (c) chmod secrets, (d) handle set -a failures. Items b/c/d are valid and should be applied. Item a is intentional (see above).
+6. **GH_PAT vs GITHUB_TOKEN** — In Codespaces, the built-in `GITHUB_TOKEN` cannot merge PRs that modify `.github/workflows/`. HVO.Workspace uses a separate `GH_PAT` secret with `workflow` scope for this.
+
+7. **Review comment patterns** — Every migration PR gets the same Copilot review comments: (a) vendor the gist, (b) quote variables, (c) chmod secrets, (d) handle set -a failures. Items b/c/d are valid and should be applied. Item a is intentional (see above).
 
 ## Repos Using This Pattern
 

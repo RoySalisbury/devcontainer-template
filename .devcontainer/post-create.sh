@@ -4,6 +4,34 @@ set -o pipefail
 
 echo "Running post-create setup..."
 
+_load_nvm_if_needed() {
+	local nvm_dir="${NVM_DIR:-/usr/local/share/nvm}"
+	if ! command -v npm >/dev/null 2>&1 && [ -s "$nvm_dir/nvm.sh" ]; then
+		export NVM_DIR="$nvm_dir"
+		# shellcheck source=/dev/null
+		. "$nvm_dir/nvm.sh"
+		nvm use --lts >/dev/null 2>&1 || nvm use default >/dev/null 2>&1 || true
+	fi
+}
+
+_install_devcontainer_cli() {
+	_load_nvm_if_needed
+	if ! command -v npm >/dev/null 2>&1; then
+		echo "ERROR: npm is required to install @devcontainers/cli. Check the node feature install."
+		return 1
+	fi
+
+	echo "Installing/updating @devcontainers/cli..."
+	npm install -g @devcontainers/cli@latest
+	devcontainer --version
+}
+
+_install_standard_cli_tools() {
+	echo "Installing standard CLI utilities..."
+	sudo apt-get update -y
+	sudo apt-get install -y jq ripgrep zip unzip tree less shellcheck ca-certificates curl wget
+}
+
 # ─────────────────────────────────────────────────────────────────────
 # Load shared devcontainer base script (common to all RoySalisbury repos)
 # Gist: https://gist.github.com/RoySalisbury/bceb71a9120e4d393b68308a03399ca5
@@ -51,6 +79,9 @@ else
 	dotnet --info
 	sudo apt-get update -y && sudo apt-get install -y jq ripgrep || true
 fi
+
+_install_standard_cli_tools
+_install_devcontainer_cli
 
 # ─────────────────────────────────────────────────────────────────────
 # Repo-specific setup — [CUSTOMIZE] add your steps below
